@@ -1,0 +1,6 @@
+{
+  "name": "CircleFTP TV",
+  "description": "Stream movies and media from Circle FTP (new.circleftp.net) optimized for TV remote navigation and leanback experience.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
