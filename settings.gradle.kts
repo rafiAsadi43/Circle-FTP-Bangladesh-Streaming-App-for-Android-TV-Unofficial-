@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "CircleFTP TV"
+rootProject.name = "CircleFTP"
 
 include(":app")

@@ -2,26 +2,21 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Cinematic TV Dark Palette
-val TvBackground = Color(0xFF090C10)
-val TvSurface = Color(0xFF121721)
-val TvSurfaceElevated = Color(0xFF1B2232)
-val TvSurfaceBorder = Color(0xFF263045)
+val Obsidian = Color(0xFF0A0B0F)
+val CharcoalSurface = Color(0xFF13151C)
+val SlateSurface = Color(0xFF1C1F29)
+val ElevatedSlate = Color(0xFF252936)
+val HairlineBorder = Color(0xFF2A2F3D)
 
-// Accent Colors
-val TvCyan = Color(0xFF00E5FF)
-val TvCyanDark = Color(0xFF009BB0)
-val TvNeonBlue = Color(0xFF2979FF)
-val TvAmber = Color(0xFFFFB300)
-val TvEmerald = Color(0xFF00E676)
-val TvRed = Color(0xFFFF3D71)
+val CinemaVermilion = Color(0xFFFF5C35)
+val CinemaVermilionPressed = Color(0xFFE04824)
+val AmberHighlight = Color(0xFFFFC107)
+val OnAmber = Color(0xFF000000)
+val ChampagneGold = Color(0xFFF4C95D)
+val MintSignal = Color(0xFF34D399)
+val AlertCrimson = Color(0xFFFF4D6A)
+val SkyInfo = Color(0xFF56CCF2)
 
-// Focus State Highlights
-val TvFocusBorder = Color(0xFF00E5FF)
-val TvFocusGlow = Color(0x6600E5FF)
-val TvFocusBackground = Color(0xFF1E283C)
-
-// Typography Colors
-val TvTextPrimary = Color(0xFFFFFFFF)
-val TvTextSecondary = Color(0xFFB0B9C6)
-val TvTextTertiary = Color(0xFF717D91)
+val Alabaster = Color(0xFFF5F6FA)
+val MutedSteel = Color(0xFF9CA3B8)
+val SubtleSlate = Color(0xFF6B7280)

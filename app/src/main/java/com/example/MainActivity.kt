@@ -3,55 +3,29 @@ package com.example
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import com.example.data.TvStorage
-import com.example.ui.screens.TvBrowserScreen
-import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.TvBackground
-import com.example.util.ExternalPlayerUtil
+import androidx.core.content.ContextCompat
+import com.example.ui.navigation.ReelDeckApp
+import com.example.ui.theme.ReelDeckTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        // Prevent TV screen from sleeping while streaming
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(
+                ContextCompat.getColor(this, android.R.color.transparent)
+            )
+        )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        val container = (application as ReelDeckApplication).container
         setContent {
-            MyApplicationTheme {
-                CircleFtpTvApp()
+            ReelDeckTheme {
+                ReelDeckApp(container = container)
             }
         }
-    }
-}
-
-@Composable
-fun CircleFtpTvApp() {
-    val context = LocalContext.current
-    val storage = remember { TvStorage(context) }
-    val startUrl = storage.activeServerUrl
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(TvBackground)
-            .statusBarsPadding()
-    ) {
-        TvBrowserScreen(
-            initialUrl = startUrl,
-            onPlayStream = { stream ->
-                ExternalPlayerUtil.launchExternalPlayer(context, stream.streamUrl, stream.title)
-            }
-        )
     }
 }

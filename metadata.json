@@ -1,6 +1,6 @@
 {
-  "name": "CircleFTP TV",
-  "description": "Stream movies and media from Circle FTP (new.circleftp.net) optimized for TV remote navigation and leanback experience.",
+  "name": "CircleFTP",
+  "description": "Native Android streaming client for CircleFTP featuring dark cinema UI, Media3 ExoPlayer playback with resume, Room watch history, WorkManager downloads, and external video player handoff.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
