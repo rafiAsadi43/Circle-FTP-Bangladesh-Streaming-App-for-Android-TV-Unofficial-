@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,12 +29,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,13 +60,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.DownloadEntity
 import com.example.data.local.DownloadStatus
@@ -89,6 +101,8 @@ import com.example.ui.theme.Obsidian
 import com.example.ui.theme.SlateSurface
 import com.example.util.ExternalPlayerIconButton
 import com.example.util.FormatUtils
+import com.example.util.openWithExternalPlayer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -138,6 +152,8 @@ fun DetailsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Obsidian)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
         when (val state = uiState) {
             is UiState.Loading -> {
@@ -178,7 +194,7 @@ fun DetailsScreen(
                 }
             }
 
-            is UiState.Empty -> Column(modifier = Modifier.statusBarsPadding()) {
+            is UiState.Empty -> Column {
                 BackHeader(onBack = onBack)
                 EmptyStateView(
                     title = "Content not found",
@@ -189,7 +205,7 @@ fun DetailsScreen(
                 )
             }
 
-            is UiState.Error -> Column(modifier = Modifier.statusBarsPadding()) {
+            is UiState.Error -> Column {
                 BackHeader(onBack = onBack)
                 ErrorStateView(
                     title = "Couldn't load details",
@@ -200,10 +216,12 @@ fun DetailsScreen(
             }
 
             is UiState.Success -> {
+                val context = LocalContext.current
                 val details = state.data
                 val mediaType = details.item.type
                 val activeSeason = details.seasons.find { it.number == selectedSeason }
                     ?: details.seasons.firstOrNull()
+                var dialogEpisode by remember(contentId) { mutableStateOf<Episode?>(null) }
 
                 val singleKey = buildPlaybackKey(details.item.id, null)
                 val singleWatch = watchMap[singleKey]
@@ -245,7 +263,6 @@ fun DetailsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .statusBarsPadding()
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
@@ -812,24 +829,54 @@ fun DetailsScreen(
                             val epDownload = downloadMap[epKey]
                             val isCurrent = episode.id == currentEpisodeId
                             EpisodeRowCard(
-                                parentTitle = details.item.title,
                                 episode = episode,
                                 isCurrent = isCurrent,
                                 watchEntry = epWatch,
                                 downloadEntry = epDownload,
-                                onPlay = {
-                                    selectedEpisodeId = episode.id
-                                    val resumePos = if (epWatch != null && !epWatch.completed) epWatch.positionMs else 0L
-                                    val localPath = if (epDownload?.status == DownloadStatus.COMPLETED) epDownload.localFilePath else null
-                                    onPlayMedia(details, episode, resumePos, localPath)
-                                },
-                                onDownload = { viewModel.enqueueDownload(details, episode) },
-                                onCancelDownload = { epDownload?.let { viewModel.cancelDownload(it.downloadId) } },
-                                onDeleteDownload = { epDownload?.let { viewModel.deleteDownload(it.downloadId) } },
-                                onMessage = showMessage
+                                onOpenActions = { dialogEpisode = episode }
                             )
                         }
                     }
+                }
+
+                // Series episode action popup (Play here / Open with external app / Download)
+                dialogEpisode?.let { episode ->
+                    val epKey = buildPlaybackKey(details.item.id, episode.id)
+                    val epWatch = watchMap[epKey]
+                    val epDownload = downloadMap[epKey]
+                    EpisodeActionDialog(
+                        episode = episode,
+                        downloadEntry = epDownload,
+                        onDismiss = { dialogEpisode = null },
+                        onPlayHere = {
+                            dialogEpisode = null
+                            selectedEpisodeId = episode.id
+                            val resumePos = if (epWatch != null && !epWatch.completed) epWatch.positionMs else 0L
+                            val localPath = if (epDownload?.status == DownloadStatus.COMPLETED) epDownload.localFilePath else null
+                            onPlayMedia(details, episode, resumePos, localPath)
+                        },
+                        onOpenExternal = {
+                            dialogEpisode = null
+                            openWithExternalPlayer(
+                                context = context,
+                                videoUrl = episode.videoUrl,
+                                title = "${details.item.title} - ${episode.title}",
+                                onNoPlayerInstalled = showMessage
+                            )
+                        },
+                        onDownload = {
+                            dialogEpisode = null
+                            viewModel.enqueueDownload(details, episode)
+                        },
+                        onCancelDownload = {
+                            dialogEpisode = null
+                            epDownload?.let { viewModel.cancelDownload(it.downloadId) }
+                        },
+                        onDeleteDownload = {
+                            dialogEpisode = null
+                            epDownload?.let { viewModel.deleteDownload(it.downloadId) }
+                        }
+                    )
                 }
             }
         }
@@ -838,7 +885,6 @@ fun DetailsScreen(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
                 .padding(bottom = 12.dp)
         )
     }
@@ -1097,16 +1143,11 @@ private fun MediaLinkRowCard(
 
 @Composable
 private fun EpisodeRowCard(
-    parentTitle: String,
     episode: Episode,
     isCurrent: Boolean,
     watchEntry: WatchHistoryEntity?,
     downloadEntry: DownloadEntity?,
-    onPlay: () -> Unit,
-    onDownload: () -> Unit,
-    onCancelDownload: () -> Unit,
-    onDeleteDownload: () -> Unit,
-    onMessage: (String) -> Unit
+    onOpenActions: () -> Unit
 ) {
     val amber = MaterialTheme.colorScheme.secondary
     val onAmber = MaterialTheme.colorScheme.onSecondary
@@ -1120,6 +1161,8 @@ private fun EpisodeRowCard(
     val badgeFg = if (isCurrent) onAmber else amber
 
     Surface(
+        onClick = onOpenActions,
+        interactionSource = interaction,
         shape = shape,
         color = bgColor,
         border = if (isCurrent) null else BorderStroke(1.dp, HairlineBorder),
@@ -1133,21 +1176,15 @@ private fun EpisodeRowCard(
                 idleBorderWidthDp = if (isCurrent) 0f else 1f,
                 isSelected = isCurrent
             )
-            .clip(shape)
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(),
-                onClick = onPlay
-            )
             .testTag("episode_row_${episode.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -1188,31 +1225,32 @@ private fun EpisodeRowCard(
                     }
                 }
 
-                IconButton(onClick = onPlay) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = "Play ${episode.title}",
-                        tint = if (isCurrent) onAmber else amber,
-                        modifier = Modifier.size(22.dp)
-                    )
+                // Non-interactive status indicators so clicking anywhere on the row opens the popup
+                when (downloadEntry?.status) {
+                    DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
+                        CircularProgressIndicator(
+                            progress = { (downloadEntry.progressPercent / 100f).coerceIn(0.05f, 1f) },
+                            color = titleColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DownloadStatus.COMPLETED -> {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = "Downloaded",
+                            tint = if (isCurrent) onAmber else MintSignal,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    else -> Unit
                 }
 
-                ExternalPlayerIconButton(
-                    videoUrl = episode.videoUrl,
-                    title = "$parentTitle - ${episode.title}",
-                    containerColor = if (isCurrent) onAmber.copy(alpha = 0.14f) else Obsidian.copy(alpha = 0.55f),
-                    iconTint = if (isCurrent) onAmber else Alabaster,
-                    onMessage = onMessage,
-                    testTag = "episode_external_player_${episode.id}"
-                )
-
-                RowDownloadControl(
-                    label = episode.title,
-                    downloadEntry = downloadEntry,
-                    iconTint = titleColor,
-                    onDownload = onDownload,
-                    onCancelDownload = onCancelDownload,
-                    onDeleteDownload = onDeleteDownload
+                Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = "Options for ${episode.title}",
+                    tint = titleColor.copy(alpha = 0.85f),
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
@@ -1226,6 +1264,194 @@ private fun EpisodeRowCard(
                         .height(3.dp)
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun EpisodeActionDialog(
+    episode: Episode,
+    downloadEntry: DownloadEntity?,
+    onDismiss: () -> Unit,
+    onPlayHere: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onDeleteDownload: () -> Unit
+) {
+    val playHereFR = remember { FocusRequester() }
+    val externalFR = remember { FocusRequester() }
+    val downloadFR = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        delay(50L)
+        runCatching { playHereFR.requestFocus() }
+    }
+
+    val downloadLabel: String
+    val downloadIcon: ImageVector
+    val downloadAction: () -> Unit
+    when (downloadEntry?.status) {
+        DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> {
+            downloadLabel = "Cancel download (${downloadEntry.progressPercent}%)"
+            downloadIcon = Icons.Outlined.Close
+            downloadAction = onCancelDownload
+        }
+        DownloadStatus.COMPLETED -> {
+            downloadLabel = "Delete download"
+            downloadIcon = Icons.Outlined.DeleteOutline
+            downloadAction = onDeleteDownload
+        }
+        DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
+            downloadLabel = "Retry download"
+            downloadIcon = Icons.Outlined.Replay
+            downloadAction = onDownload
+        }
+        else -> {
+            downloadLabel = "Download"
+            downloadIcon = Icons.Outlined.Download
+            downloadAction = onDownload
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = SlateSurface,
+            border = BorderStroke(1.dp, HairlineBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("episode_action_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = episode.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Alabaster,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                val epMeta = listOfNotNull(
+                    "E${episode.episodeNumber.toString().padStart(2, '0')}",
+                    episode.durationLabel.takeIf { it.isNotBlank() },
+                    episode.fileSizeLabel.takeIf { it.isNotBlank() },
+                    episode.quality.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                Text(
+                    text = epMeta,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MutedSteel
+                )
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                EpisodeDialogOptionButton(
+                    label = "Play here",
+                    icon = Icons.Filled.PlayArrow,
+                    onClick = onPlayHere,
+                    modifier = Modifier
+                        .focusRequester(playHereFR)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            down = externalFR
+                        }
+                        .testTag("episode_dialog_play_here")
+                )
+
+                EpisodeDialogOptionButton(
+                    label = "Open with external app",
+                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                    onClick = onOpenExternal,
+                    modifier = Modifier
+                        .focusRequester(externalFR)
+                        .focusProperties {
+                            up = playHereFR
+                            down = downloadFR
+                        }
+                        .testTag("episode_dialog_external")
+                )
+
+                EpisodeDialogOptionButton(
+                    label = downloadLabel,
+                    icon = downloadIcon,
+                    onClick = downloadAction,
+                    modifier = Modifier
+                        .focusRequester(downloadFR)
+                        .focusProperties {
+                            up = externalFR
+                            down = FocusRequester.Cancel
+                        }
+                        .testTag("episode_dialog_download")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeDialogOptionButton(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val isFocused by interaction.collectIsFocusedAsState()
+    val amber = MaterialTheme.colorScheme.secondary
+    val onAmber = MaterialTheme.colorScheme.onSecondary
+    val shape = RoundedCornerShape(12.dp)
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = shape,
+        color = if (isFocused) amber else Obsidian,
+        border = if (isFocused) null else BorderStroke(1.dp, HairlineBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .amberHighlight(
+                interactionSource = interaction,
+                shape = shape,
+                idleBorderColor = HairlineBorder,
+                idleBorderWidthDp = 1f
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isFocused) onAmber else Alabaster,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (isFocused) onAmber else Alabaster,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

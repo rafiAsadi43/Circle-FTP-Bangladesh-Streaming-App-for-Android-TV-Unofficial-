@@ -3,14 +3,17 @@ package com.example.ui.screens.player
 import android.app.Activity
 import android.net.Uri
 import android.view.KeyEvent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,12 +57,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -106,6 +114,7 @@ import java.io.File
 private val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel,
@@ -184,7 +193,17 @@ fun PlayerScreen(
     var resizeModeIndex by remember { mutableIntStateOf(0) } // FIT
     var showResumedPill by remember { mutableStateOf(false) }
     var hasAppliedInitialSeek by remember { mutableStateOf(false) }
+
     val rootFocusRequester = remember { FocusRequester() }
+    val backFocusRequester = remember { FocusRequester() }
+    val externalFocusRequester = remember { FocusRequester() }
+    val rewindFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
+    val forwardFocusRequester = remember { FocusRequester() }
+    val seekBarFocusRequester = remember { FocusRequester() }
+    val speedFocusRequester = remember { FocusRequester() }
+    val aspectFocusRequester = remember { FocusRequester() }
+    val hasExternalPlayer = metadata.videoUrl.isNotBlank()
 
     val resizeModes = remember {
         listOf(
@@ -317,16 +336,63 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-hide controls after 4 seconds while playing
+    // Auto-hide controls after 5 seconds only while playing
     LaunchedEffect(controlsVisible, isPlaying, isScrubbing, interactionTick, errorMessage) {
         if (controlsVisible && isPlaying && !isScrubbing && errorMessage == null) {
-            delay(4_000L)
+            delay(5_000L)
             controlsVisible = false
         }
     }
 
-    LaunchedEffect(Unit) {
-        runCatching { rootFocusRequester.requestFocus() }
+    val togglePlayPause: () -> Unit = {
+        if (exoPlayer.isPlaying || (exoPlayer.playWhenReady && exoPlayer.playbackState == Player.STATE_BUFFERING)) {
+            exoPlayer.pause()
+        } else {
+            if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                exoPlayer.seekTo(0L)
+            }
+            exoPlayer.play()
+        }
+        interactionTick++
+    }
+
+    val seekBy: (Long) -> Unit = { deltaMs ->
+        val maxDur = exoPlayer.duration.coerceAtLeast(0L)
+        val target = (exoPlayer.currentPosition + deltaMs).let { raw ->
+            val nonNeg = raw.coerceAtLeast(0L)
+            if (maxDur > 0L) nonNeg.coerceAtMost(maxDur) else nonNeg
+        }
+        exoPlayer.seekTo(target)
+        positionMs = target
+        interactionTick++
+    }
+
+    val saveAndExit: () -> Unit = {
+        val dur = exoPlayer.duration.coerceAtLeast(0L)
+        if (dur > 0L) {
+            viewModel.saveProgress(exoPlayer.currentPosition, dur)
+        }
+        onBack()
+    }
+
+    // Back closes controls first, then exits the player
+    BackHandler {
+        if (errorMessage == null && controlsVisible) {
+            controlsVisible = false
+        } else {
+            saveAndExit()
+        }
+    }
+
+    // Focus Play/Pause whenever controls open; return focus to root when hidden
+    LaunchedEffect(controlsVisible, errorMessage) {
+        if (errorMessage != null) return@LaunchedEffect
+        if (controlsVisible) {
+            delay(60L)
+            runCatching { playPauseFocusRequester.requestFocus() }
+        } else {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
     }
 
     Box(
@@ -334,64 +400,138 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(rootFocusRequester)
-            .onKeyEvent { keyEvent ->
-                if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
-                    when (keyEvent.nativeKeyEvent.keyCode) {
-                        KeyEvent.KEYCODE_SPACE,
-                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                        KeyEvent.KEYCODE_DPAD_CENTER -> {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                            controlsVisible = true
-                            interactionTick++
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                            exoPlayer.seekTo(target)
-                            positionMs = target
-                            controlsVisible = true
-                            interactionTick++
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            val maxDur = exoPlayer.duration.coerceAtLeast(0L)
-                            val target = (exoPlayer.currentPosition + 10_000L).let {
-                                if (maxDur > 0L) it.coerceAtMost(maxDur) else it
+            .focusProperties { canFocus = !controlsVisible }
+            .focusable()
+            // Any mouse move or enter anywhere on the player wakes controls & resets 5s timer
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        when (event.type) {
+                            PointerEventType.Move,
+                            PointerEventType.Enter -> {
+                                if (!controlsVisible) {
+                                    controlsVisible = true
+                                }
+                                interactionTick++
                             }
-                            exoPlayer.seekTo(target)
-                            positionMs = target
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+            .onPreviewKeyEvent { keyEvent ->
+                val native = keyEvent.nativeKeyEvent
+                val isDown = native.action == KeyEvent.ACTION_DOWN
+                val code = native.keyCode
+
+                if (errorMessage != null) {
+                    return@onPreviewKeyEvent false
+                }
+
+                // Always handle media transport keys regardless of controls visibility
+                if (isDown) {
+                    when (code) {
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                            togglePlayPause()
+                            controlsVisible = true
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                            if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                                exoPlayer.seekTo(0L)
+                            }
+                            exoPlayer.play()
                             controlsVisible = true
                             interactionTick++
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                            exoPlayer.pause()
+                            controlsVisible = true
+                            interactionTick++
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_SPACE -> {
+                            togglePlayPause()
+                            controlsVisible = true
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                } else if (native.action == KeyEvent.ACTION_UP) {
+                    when (code) {
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                        KeyEvent.KEYCODE_MEDIA_PLAY,
+                        KeyEvent.KEYCODE_MEDIA_PAUSE,
+                        KeyEvent.KEYCODE_SPACE -> return@onPreviewKeyEvent true
+                    }
+                }
+
+                // When controls are hidden, remote OK/Enter/D-pad wakes controls & focuses Play/Pause
+                if (!controlsVisible) {
+                    when (code) {
+                        KeyEvent.KEYCODE_DPAD_CENTER,
+                        KeyEvent.KEYCODE_ENTER,
+                        KeyEvent.KEYCODE_NUMPAD_ENTER,
+                        KeyEvent.KEYCODE_DPAD_UP,
+                        KeyEvent.KEYCODE_DPAD_DOWN,
+                        KeyEvent.KEYCODE_DPAD_LEFT,
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (isDown) {
+                                controlsVisible = true
+                                interactionTick++
+                            }
                             true
                         }
                         else -> false
                     }
                 } else {
+                    if (isDown) {
+                        interactionTick++
+                    }
                     false
                 }
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                controlsVisible = !controlsVisible
-                if (controlsVisible) interactionTick++
-            }
             .testTag("player_root")
     ) {
+        // Video surface — built-in controller completely disabled so only one control layer exists
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
+                    controllerAutoShow = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    isClickable = false
+                    isLongClickable = false
                     resizeMode = resizeModes[resizeModeIndex].first
                     keepScreenOn = true
                 }
             },
             update = { playerView ->
+                playerView.useController = false
+                playerView.controllerAutoShow = false
                 playerView.resizeMode = resizeModes[resizeModeIndex].first
             },
             modifier = Modifier.fillMaxSize()
+        )
+
+        // Transparent video click layer (behind controls overlay) for mouse clicks
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type == PointerEventType.Press) {
+                                controlsVisible = true
+                                interactionTick++
+                            }
+                        }
+                    }
+                }
         )
 
         // Buffering spinner
@@ -476,6 +616,17 @@ fun PlayerScreen(
                     )
                     .safeDrawingPadding()
             ) {
+                val amber = MaterialTheme.colorScheme.secondary
+                val onAmber = MaterialTheme.colorScheme.onSecondary
+                val backInteraction = remember { MutableInteractionSource() }
+                val rewindInteraction = remember { MutableInteractionSource() }
+                val playInteraction = remember { MutableInteractionSource() }
+                val forwardInteraction = remember { MutableInteractionSource() }
+                val seekInteraction = remember { MutableInteractionSource() }
+                val speedInteraction = remember { MutableInteractionSource() }
+                val aspectInteraction = remember { MutableInteractionSource() }
+                val isPlayFocused by playInteraction.collectIsFocusedAsState()
+
                 // Top bar
                 Row(
                     modifier = Modifier
@@ -484,21 +635,33 @@ fun PlayerScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = {
-                            val dur = exoPlayer.duration.coerceAtLeast(0L)
-                            if (dur > 0L) viewModel.saveProgress(exoPlayer.currentPosition, dur)
-                            onBack()
-                        },
-                        modifier = Modifier.testTag("player_back_button")
+                    Surface(
+                        onClick = saveAndExit,
+                        interactionSource = backInteraction,
+                        shape = CircleShape,
+                        color = Obsidian.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .focusRequester(backFocusRequester)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = if (hasExternalPlayer) externalFocusRequester else FocusRequester.Cancel
+                                up = FocusRequester.Cancel
+                                down = playPauseFocusRequester
+                            }
+                            .amberHighlight(backInteraction, CircleShape, HairlineBorder, 1f)
+                            .testTag("player_back_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Alabaster
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = Alabaster
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = metadata.title,
@@ -550,44 +713,49 @@ fun PlayerScreen(
                     if (metadata.quality.isNotBlank()) {
                         QualityBadge(quality = metadata.quality)
                     }
-                    if (metadata.videoUrl.isNotBlank()) {
+                    if (hasExternalPlayer) {
                         Spacer(modifier = Modifier.width(8.dp))
                         ExternalPlayerIconButton(
                             videoUrl = metadata.videoUrl,
                             title = listOfNotNull(metadata.title, metadata.episodeTitle).joinToString(" - "),
                             containerColor = Obsidian.copy(alpha = 0.65f),
+                            onMessage = { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            },
+                            modifier = Modifier
+                                .focusRequester(externalFocusRequester)
+                                .focusProperties {
+                                    left = backFocusRequester
+                                    right = FocusRequester.Cancel
+                                    up = FocusRequester.Cancel
+                                    down = playPauseFocusRequester
+                                },
                             testTag = "player_external_player_button"
                         )
                     }
                 }
 
                 // Center transport controls
-                val amber = MaterialTheme.colorScheme.secondary
-                val onAmber = MaterialTheme.colorScheme.onSecondary
-                val rewindInteraction = remember { MutableInteractionSource() }
-                val playInteraction = remember { MutableInteractionSource() }
-                val forwardInteraction = remember { MutableInteractionSource() }
-                val speedInteraction = remember { MutableInteractionSource() }
-                val aspectInteraction = remember { MutableInteractionSource() }
-
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalArrangement = Arrangement.spacedBy(28.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        onClick = {
-                            val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                            exoPlayer.seekTo(target)
-                            positionMs = target
-                            interactionTick++
-                        },
+                        onClick = { seekBy(-10_000L) },
                         interactionSource = rewindInteraction,
                         shape = CircleShape,
-                        color = Obsidian.copy(alpha = 0.65f),
+                        color = Obsidian.copy(alpha = 0.72f),
                         border = BorderStroke(1.dp, HairlineBorder),
                         modifier = Modifier
                             .size(56.dp)
+                            .focusRequester(rewindFocusRequester)
+                            .focusProperties {
+                                left = FocusRequester.Cancel
+                                right = playPauseFocusRequester
+                                up = backFocusRequester
+                                down = seekBarFocusRequester
+                            }
                             .amberHighlight(rewindInteraction, CircleShape, HairlineBorder, 1f)
                             .testTag("player_rewind_button")
                     ) {
@@ -602,51 +770,62 @@ fun PlayerScreen(
                     }
 
                     Surface(
-                        onClick = {
-                            if (exoPlayer.isPlaying) {
-                                exoPlayer.pause()
-                            } else {
-                                if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                                    exoPlayer.seekTo(0L)
-                                }
-                                exoPlayer.play()
-                            }
-                            interactionTick++
-                        },
+                        onClick = togglePlayPause,
                         interactionSource = playInteraction,
                         shape = CircleShape,
-                        color = amber,
+                        color = if (isPlayFocused) amber else Obsidian.copy(alpha = 0.85f),
+                        border = if (isPlayFocused) null else BorderStroke(2.dp, amber.copy(alpha = 0.75f)),
                         modifier = Modifier
                             .size(72.dp)
-                            .amberHighlight(playInteraction, CircleShape)
+                            .focusRequester(playPauseFocusRequester)
+                            .focusProperties {
+                                left = rewindFocusRequester
+                                right = forwardFocusRequester
+                                up = backFocusRequester
+                                down = seekBarFocusRequester
+                            }
+                            .onPreviewKeyEvent { ev ->
+                                val code = ev.nativeKeyEvent.keyCode
+                                val isConfirm = code == KeyEvent.KEYCODE_DPAD_CENTER ||
+                                    code == KeyEvent.KEYCODE_ENTER ||
+                                    code == KeyEvent.KEYCODE_NUMPAD_ENTER
+                                if (isConfirm) {
+                                    if (ev.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                        togglePlayPause()
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            .amberHighlight(playInteraction, CircleShape, amber.copy(alpha = 0.75f), 2f)
                             .testTag("player_play_pause_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = onAmber,
+                                tint = if (isPlayFocused) onAmber else amber,
                                 modifier = Modifier.size(38.dp)
                             )
                         }
                     }
 
                     Surface(
-                        onClick = {
-                            val maxDur = exoPlayer.duration.coerceAtLeast(0L)
-                            val target = (exoPlayer.currentPosition + 10_000L).let {
-                                if (maxDur > 0L) it.coerceAtMost(maxDur) else it
-                            }
-                            exoPlayer.seekTo(target)
-                            positionMs = target
-                            interactionTick++
-                        },
+                        onClick = { seekBy(10_000L) },
                         interactionSource = forwardInteraction,
                         shape = CircleShape,
-                        color = Obsidian.copy(alpha = 0.65f),
+                        color = Obsidian.copy(alpha = 0.72f),
                         border = BorderStroke(1.dp, HairlineBorder),
                         modifier = Modifier
                             .size(56.dp)
+                            .focusRequester(forwardFocusRequester)
+                            .focusProperties {
+                                left = playPauseFocusRequester
+                                right = FocusRequester.Cancel
+                                up = if (hasExternalPlayer) externalFocusRequester else backFocusRequester
+                                down = seekBarFocusRequester
+                            }
                             .amberHighlight(forwardInteraction, CircleShape, HairlineBorder, 1f)
                             .testTag("player_forward_button")
                     ) {
@@ -688,37 +867,83 @@ fun PlayerScreen(
                         )
                     }
 
-                    Slider(
-                        value = if (durationMs > 0L) {
-                            (if (isScrubbing) scrubPositionMs else positionMs.toFloat())
-                                .coerceIn(0f, durationMs.toFloat())
-                        } else {
-                            0f
-                        },
-                        onValueChange = { value ->
-                            isScrubbing = true
-                            scrubPositionMs = value
-                            interactionTick++
-                        },
-                        onValueChangeFinished = {
-                            val target = scrubPositionMs.toLong()
-                            exoPlayer.seekTo(target)
-                            positionMs = target
-                            isScrubbing = false
-                            interactionTick++
-                        },
-                        valueRange = 0f..(if (durationMs > 0L) durationMs.toFloat() else 1f),
-                        colors = SliderDefaults.colors(
-                            thumbColor = amber,
-                            activeTrackColor = amber,
-                            inactiveTrackColor = Alabaster.copy(alpha = 0.25f)
-                        ),
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    val seekShape = RoundedCornerShape(12.dp)
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("player_seek_slider")
-                    )
+                            .focusRequester(seekBarFocusRequester)
+                            .focusProperties {
+                                up = playPauseFocusRequester
+                                down = speedFocusRequester
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                            }
+                            .onPreviewKeyEvent { ev ->
+                                val code = ev.nativeKeyEvent.keyCode
+                                when (code) {
+                                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                        if (ev.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                            seekBy(-10_000L)
+                                        }
+                                        true
+                                    }
+                                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                        if (ev.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                            seekBy(10_000L)
+                                        }
+                                        true
+                                    }
+                                    KeyEvent.KEYCODE_DPAD_CENTER,
+                                    KeyEvent.KEYCODE_ENTER,
+                                    KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                                        if (ev.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                                            togglePlayPause()
+                                        }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .amberHighlight(seekInteraction, seekShape)
+                            .focusable(interactionSource = seekInteraction)
+                            .padding(horizontal = 8.dp)
+                            .testTag("player_seek_bar_container")
+                    ) {
+                        Slider(
+                            value = if (durationMs > 0L) {
+                                (if (isScrubbing) scrubPositionMs else positionMs.toFloat())
+                                    .coerceIn(0f, durationMs.toFloat())
+                            } else {
+                                0f
+                            },
+                            onValueChange = { value ->
+                                isScrubbing = true
+                                scrubPositionMs = value
+                                interactionTick++
+                            },
+                            onValueChangeFinished = {
+                                val target = scrubPositionMs.toLong()
+                                exoPlayer.seekTo(target)
+                                positionMs = target
+                                isScrubbing = false
+                                interactionTick++
+                            },
+                            valueRange = 0f..(if (durationMs > 0L) durationMs.toFloat() else 1f),
+                            colors = SliderDefaults.colors(
+                                thumbColor = amber,
+                                activeTrackColor = amber,
+                                inactiveTrackColor = Alabaster.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusProperties { canFocus = false }
+                                .testTag("player_seek_slider")
+                        )
+                    }
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -734,11 +959,18 @@ fun PlayerScreen(
                                 interactionTick++
                             },
                             interactionSource = speedInteraction,
-                            color = Obsidian.copy(alpha = 0.65f),
+                            color = Obsidian.copy(alpha = 0.72f),
                             border = BorderStroke(1.dp, HairlineBorder),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .height(48.dp)
+                                .focusRequester(speedFocusRequester)
+                                .focusProperties {
+                                    up = seekBarFocusRequester
+                                    down = FocusRequester.Cancel
+                                    left = FocusRequester.Cancel
+                                    right = aspectFocusRequester
+                                }
                                 .amberHighlight(speedInteraction, RoundedCornerShape(10.dp), HairlineBorder, 1f)
                                 .testTag("player_speed_button")
                         ) {
@@ -771,11 +1003,18 @@ fun PlayerScreen(
                                 interactionTick++
                             },
                             interactionSource = aspectInteraction,
-                            color = Obsidian.copy(alpha = 0.65f),
+                            color = Obsidian.copy(alpha = 0.72f),
                             border = BorderStroke(1.dp, HairlineBorder),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .height(48.dp)
+                                .focusRequester(aspectFocusRequester)
+                                .focusProperties {
+                                    up = seekBarFocusRequester
+                                    down = FocusRequester.Cancel
+                                    left = speedFocusRequester
+                                    right = FocusRequester.Cancel
+                                }
                                 .amberHighlight(aspectInteraction, RoundedCornerShape(10.dp), HairlineBorder, 1f)
                                 .testTag("player_aspect_button")
                         ) {
