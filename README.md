@@ -1,57 +1,72 @@
-# CircleFTP TV
+# CircleFTP
 
-An **Android TV & Leanback-optimized** streaming browser client built with **Kotlin** and **Jetpack Compose** for **CircleFTP** (`http://new.circleftp.net/`) over BDIX networks.
+A native **Android & Android TV** streaming client for **CircleFTP** (`http://new.circleftp.net/`), built with **Kotlin**, **Jetpack Compose**, and **Media3 ExoPlayer**.
 
-Designed specifically for 10-foot viewing on large TVs (including 55" displays) and D-Pad remote navigation, CircleFTP TV transforms the standard CircleFTP web portal into a dark, cinematic Android TV experience with automatic external video player integration.
+Designed for both touch devices and 10-foot TV navigation (D-pad remotes and air mice), CircleFTP connects directly to the CircleFTP REST API to deliver fast browsing, search, watch-progress tracking, offline downloads, and smooth in-app or external video playback.
 
 ---
 
 ## Features
 
-### TV-First Browsing & Layout Reformatting
-- **Direct-to-Stream Launch**: Boots directly into the full-screen CircleFTP browser without intermediate hub screens or server drawers.
-- **55" TV Viewport & Zoom Scaling**: Defaults to `75%` TV-optimized zoom (adjustable via the top bar between `60%`, `75%`, `90%`, `100%`, and `125%`).
-- **Dark Cinematic Styling**: Injects custom Android TV CSS for dark backgrounds (`#070A11`), cyan focus indicators (`#00E5FF`), and cleanly styled episode tables.
-- **Poster Title Badges**: Automatically extracts movie/series titles (`alt` / `title` attributes) and renders legible title badges directly beneath catalog posters.
-- **Compact Detail Page Posters**: Constrains oversized poster artwork on movie/series detail pages (`180px × 140px`) so titles, hero action bars, and episode download/play tables appear immediately without excessive scrolling.
-- **Popup & Ad Blocker**: Intercepts and strips intrusive overlay modals and promotional popups at both the network (`shouldInterceptRequest`) and DOM (`MutationObserver`) levels, keeping scrolling unlocked.
+### Native Browsing & Content Support
+- **Top Navigation Bar**: Clean top tab bar (**Home**, **Search**, **Library**) positioned below the status bar for easy reach on phones and TVs.
+- **Real CircleFTP API Integration**: Fetches live data from `http://new.circleftp.net:5000/api/` using strictly read-only `GET` endpoints.
+- **Handles Every Post Type**: Supports `singleVideo`, `singleFile`, `multiVideo`, `multiFile`, and `series` (seasons & episodes), showing a clear error message instead of crashing if an API payload differs.
+- **Category & Search Views**: Browse paginated category feeds and search by title, year, or keyword.
+- **Safe System Bar Insets**: Details and playback screens respect status/navigation bar padding so titles, posters, and controls never overlap system UI.
 
-### Remote Control & Navigation Engine
-- **3 Switchable Control Modes**:
-  - **YouTube TV Focus** *(Default)*: Spatial D-Pad navigation snaps a glowing cyan focus ring directly between posters, buttons, and search fields, with smooth center-scrolling.
-  - **Page Scroll**: Smooth full-page D-Pad scrolling up, down, left, and right.
-  - **Virtual Pointer**: On-screen crosshair pointer controlled with the D-Pad for precision clicking.
-- **Upper Option Panel Access**: Press `D-Pad Up` at the top of the page (or press the remote `MENU` key) to access the upper toolbar: **Search**, **Back**, **Forward**, **Reload**, **Zoom**, **Mode**, **Save Bookmark**, and **Play Stream** (when a media stream is detected).
-- **Scroll & Focus Position Restoration**: Clicking a movie poster saves your exact catalog scroll offset and focused card index so pressing `Back` returns you right where you left off.
-- **2-Stage Back Navigation**:
-  - **1× Back**: Returns to the previous browser page (or shows a toast if at the start page).
-  - **2× Back** *(within 2 seconds)*: Exits the application cleanly.
+### TV-First Focus & Navigation
+- **High-Contrast Amber (`#FFC107`) Highlights**:
+  - Selected navigation tabs, season chips, and active episodes use a **solid amber background with bold black text**.
+  - Focused or pressed cards, rows, and buttons display a **3 dp amber border** with a **1.05× scale** animation.
+  - Unselected items stay dark grey for clear contrast on TV displays.
+- **Series Episode Action Popup**: Clicking anywhere on a series episode row opens a D-pad- and mouse-friendly dialog titled with the episode name containing:
+  - **Play here** *(focused by default)*
+  - **Open with external app**
+  - **Download** *(or Cancel / Delete / Retry depending on download state)*
+  - Press **Back** to dismiss the dialog.
+- **Leanback Ready**: Includes `LEANBACK_LAUNCHER` intent filter, TV banner, and optional touchscreen declaration so it installs cleanly on Android TV devices.
 
-### TV Search & Keyboard Support
-- **Native Android TV Search Dialog**: Selecting the **Search** toolbar action or focusing/clicking any `<input>` search box on the site opens a TV-friendly `AlertDialog` and triggers the on-screen keyboard (`InputMethodManager.SHOW_FORCED`) to submit queries directly to CircleFTP.
+### Built-In Player (Media3 ExoPlayer)
+- **Unified Single Control Layer**: Built-in `PlayerView` controller is fully disabled so custom dark cinema controls never compete with native overlays.
+- **D-Pad Remote & Air-Mouse Support**:
+  - Moving the mouse, clicking the video, or pressing **OK / Enter / D-pad** wakes the controls.
+  - Opening controls automatically focuses **Play / Pause**.
+  - **Up / Down** moves between the top bar, center transport controls, seek bar, and bottom utility row.
+  - **Left / Right** switches between buttons, or seeks **±10 s** when the seek bar is focused.
+  - Handles `DPAD_CENTER`, `ENTER`, `NUMPAD_ENTER`, `SPACE`, `MEDIA_PLAY_PAUSE`, `MEDIA_PLAY`, and `MEDIA_PAUSE`.
+  - Auto-hides controls after **5 seconds** of inactivity **only while playing** (stays visible while paused).
+  - **Back** hides the controls first; pressing Back again exits the player.
+- **Playback Utilities**: Resume from last saved position, playback speed selector (`0.75×` – `2.0×`), aspect ratio toggle (`FIT` / `FILL` / `ZOOM`), offline file indicator, and `Referer: http://new.circleftp.net/` request header support.
 
 ### External Video Player Handoff
-- **Smart Link Detection**: Clicking a movie or series poster navigates inside the browser to its detail page, while clicking explicit **Play**, **Download**, or direct media links (`.mp4`, `.mkv`, `.m3u8`, `.avi`, `.ts`, `.webm`, `.mov`, etc.) automatically launches your TV's external video player.
-- **Supported Players** *(prioritized automatically, or falls back to system chooser)*:
-  - VLC for Android (`org.videolan.vlc`)
-  - MX Player / MX Player Pro (`com.mxtech.videoplayer.ad`, `com.mxtech.videoplayer.pro`)
-  - Nova Video Player (`org.courville.nova`)
-  - Just (Video) Player (`com.brouken.player`)
-  - Kodi (`org.xbmc.kodi`)
+- An **Open with external player** button appears beside Play actions for movies, episodes, and video files (as well as inside the built-in player and episode dialog).
+- Launches `Intent.ACTION_VIEW` with MIME type `video/*` wrapped in `Intent.createChooser`, passing:
+  - `title` extra (title / episode name)
+  - `headers` extra: `["Referer", "http://new.circleftp.net/"]`
+- Displays a clear message if no external video player is installed.
+
+### Library & Offline Downloads
+- **Continue Watching**: Tracks playback progress locally via **Room** and resumes videos where you left off.
+- **Background Downloads**: Downloads movies, episodes, and files using **WorkManager** with the required `Referer` header, preserving file extensions (`.mkv`, `.mp4`, etc.), and supports progress display, cancellation, retry, and deletion.
 
 ---
 
-## Remote Control Shortcuts
+---
 
-| Remote Button | Action (Browser Mode) | Action (Upper Option Panel) |
+## API Endpoints
+
+Configured in `ServerConfig.kt` (`http://new.circleftp.net:5000/api/`):
+
+| Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
-| **D-Pad Up / Down / Left / Right** | Move focus highlight / Scroll / Move pointer | Navigate toolbar options (`▼ Down` returns to page) |
-| **D-Pad Center / OK / Enter** | Open focused poster, search dialog, or external player | Activate selected toolbar option |
-| **Back (1×)** | Navigate to previous web page | Return focus to web content |
-| **Back (2× quick)** | Exit CircleFTP TV | — |
-| **Menu** | Toggle focus on Upper Option Panel | Toggle focus back to web content |
-| **Page Up / Page Down** | Fast scroll up / down (`600px`) | — |
-| **Media Play / Play-Pause** | Launch detected stream in external player | — |
+| `GET` | `home-page/getHomePagePosts` | Home screen sections and featured items |
+| `GET` | `categories` | Available media categories |
+| `GET` | `posts?categoryExact=...&page=...&order=desc&limit=50` | Paginated category listing |
+| `GET` | `posts?searchTerm=...&order=desc` | Search catalog |
+| `GET` | `posts/{id}` | Full post details (`singleVideo`, `singleFile`, `multiVideo`, `multiFile`, `series`) |
+
+**Network Security**: Cleartext HTTP is disabled globally and permitted **only** for `circleftp.net` and its subdomains via `app/src/main/res/xml/network_security_config.xml`. Video streams and downloads send `Referer: http://new.circleftp.net/`.
 
 ---
 
@@ -59,10 +74,13 @@ Designed specifically for 10-foot viewing on large TVs (including 55" displays) 
 
 - **Language**: Kotlin
 - **UI**: Jetpack Compose & Material Design 3
-- **Web Engine**: Android `WebView` with injected JavaScript spatial navigation engine & custom CSS theme
-- **External Media Handoff**: Android `Intent.ACTION_VIEW` with MIME-type resolution and `<queries>` package visibility
-- **Local Persistence**: `SharedPreferences` (`TvStorage`) for zoom scale, control mode, bookmarks, history, and last visited URL
-- **Testing**: JUnit 4 & Robolectric
+- **Navigation**: Navigation Compose with `@Serializable` type-safe routes
+- **Networking**: Retrofit, OkHttp, `kotlinx.serialization`, Logging Interceptor
+- **Media Playback**: AndroidX Media3 (`ExoPlayer`, `PlayerView`)
+- **Images**: Coil Compose
+- **Local Storage**: Room (watch history & download records)
+- **Background Tasks**: WorkManager (`MediaDownloadWorker`)
+- **Testing**: JUnit 4, Coroutines Test, Robolectric
 - **Build System**: Gradle (Kotlin DSL) with Version Catalog (`gradle/libs.versions.toml`)
 
 ---
@@ -74,23 +92,38 @@ Designed specifically for 10-foot viewing on large TVs (including 55" displays) 
 │   ├── build.gradle.kts
 │   └── src/
 │       ├── main/
-│       │   ├── AndroidManifest.xml          # Leanback & Launcher config, player queries, cleartext HTTP
+│       │   ├── AndroidManifest.xml
 │       │   ├── java/com/example/
-│       │   │   ├── MainActivity.kt          # Entry point launching TvBrowserScreen full-screen
+│       │   │   ├── MainActivity.kt
+│       │   │   ├── ReelDeckApplication.kt
+│       │   │   ├── di/
+│       │   │   │   └── AppContainer.kt
 │       │   │   ├── data/
-│       │   │   │   ├── TvModels.kt          # Control modes, stream, bookmark, and history models
-│       │   │   │   └── TvStorage.kt         # SharedPreferences persistence (zoom, mode, bookmarks)
+│       │   │   │   ├── download/      # DownloadRepository, MediaDownloadWorker
+│       │   │   │   ├── local/         # Room AppDatabase, DAOs, Entities
+│       │   │   │   ├── model/         # Domain models (MediaDetails, Episode, UiState, etc.)
+│       │   │   │   ├── network/       # ServerConfig, CircleFtpApiService, DTOs, NetworkModule
+│       │   │   │   └── repository/    # MediaRepository, RetrofitMediaRepository, LocalLibraryRepository
 │       │   │   ├── ui/
-│       │   │   │   ├── components/          # Reusable TV focusable UI components
+│       │   │   │   ├── components/    # HighlightModifier (amber focus), MediaCards, PosterArtwork, StateViews
+│       │   │   │   ├── navigation/    # ReelDeckNav (TopNavTabBar & NavHost)
 │       │   │   │   ├── screens/
-│       │   │   │   │   └── TvBrowserScreen.kt # Core TV browser, toolbar, search dialog & JS/CSS engine
-│       │   │   │   └── theme/               # Dark TV color palette & typography
+│       │   │   │   │   ├── home/      # HomeScreen & HomeViewModel
+│       │   │   │   │   ├── category/  # CategoryScreen & CategoryViewModel
+│       │   │   │   │   ├── search/    # SearchScreen & SearchViewModel
+│       │   │   │   │   ├── details/   # DetailsScreen (with EpisodeActionDialog) & DetailsViewModel
+│       │   │   │   │   ├── library/   # LibraryScreen & LibraryViewModel
+│       │   │   │   │   └── player/    # PlayerScreen (ExoPlayer, D-pad & air mouse) & PlayerViewModel
+│       │   │   │   └── theme/         # Color, Theme, Typography
 │       │   │   └── util/
-│       │   │       └── ExternalPlayerUtil.kt # External TV video player detection & Intent launcher
-│       │   └── res/                         # App icons, TV banner, and string resources
+│       │   │       ├── ExternalPlayerLauncher.kt
+│       │   │       └── FormatUtils.kt
+│       │   └── res/
+│       │       ├── values/strings.xml
+│       │       └── xml/network_security_config.xml
 │       └── test/java/com/example/
-│           ├── ExampleUnitTest.kt
-│           └── ExampleRobolectricTest.kt
+├── public/output_apk/
+│   └── CircleFTP-debug.apk            # Pre-built debug APK for testing
 ├── build.gradle.kts
 ├── gradle/libs.versions.toml
 └── settings.gradle.kts
@@ -98,41 +131,38 @@ Designed specifically for 10-foot viewing on large TVs (including 55" displays) 
 
 ---
 
-## Requirements & Setup
+## Requirements & Build
 
 ### Prerequisites
 - **Android Studio** (or JDK 11+ with Android SDK)
 - **Android SDK**: `compileSdk 36`, `targetSdk 36`, `minSdk 24`
-- **Network Requirement**: Access to `new.circleftp.net` requires a **BDIX-connected ISP** in Bangladesh (cleartext HTTP traffic is enabled in `AndroidManifest.xml` for internal BDIX portals).
-- **External Player (Recommended)**: Install **VLC**, **MX Player**, **Nova Video Player**, **Just Player**, or **Kodi** on your Android TV for hardware-accelerated playback.
+- **Network**: Access to `new.circleftp.net` requires a connected **CircleFTP / BDIX** network.
 
-### Build & Run
+### Build from Source
 
-1. **Clone the repository**:
-   ```bash
-   git clone <your-repo-url>
-   cd circleftp-tv
-   ```
+```bash
+# Build debug APK
+./gradlew :app:assembleDebug
 
-2. **Build the debug APK**:
-   ```bash
-   ./gradlew assembleDebug
-   ```
-   *(Output APK: `app/build/outputs/apk/debug/app-debug.apk`)*
+# Run local unit & Robolectric tests
+./gradlew :app:testDebugUnitTest
+```
 
-3. **Run unit & Robolectric tests**:
-   ```bash
-   ./gradlew :app:testDebugUnitTest
-   ```
+### Debug APK
+A ready-to-install debug APK is available at:
 
-4. **Install on Android TV via ADB** *(optional)*:
-   ```bash
-   adb connect <YOUR_TV_IP>:5555
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
-   ```
+```text
+public/output_apk/CircleFTP-debug.apk
+```
+
+Install on a device or Android TV via ADB:
+
+```bash
+adb install -r public/output_apk/CircleFTP-debug.apk
+```
 
 ---
 
 ## Disclaimer
 
-This application is a TV-friendly WebView wrapper designed to improve D-Pad remote accessibility for users who already have network access to their ISP's CircleFTP BDIX server. It does not host, store, or distribute any media content.
+CircleFTP is an unofficial client app for browsing and playing media from a CircleFTP server you already have network access to. It does not host, store, or distribute any media content.
